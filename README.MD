@@ -1,149 +1,328 @@
-# 🛡️ Guide de Configuration du Pare-feu UFW
+# 🛡️ Guide UFW (pare-feu)
 
-Ce guide vous accompagne dans la sécurisation de votre système Linux avec **UFW** (Uncomplicated Firewall).
+UFW (*Uncomplicated Firewall*) est une surcouche simple à `iptables/nftables`. Le modèle recommandé est :
 
-### Avant de commencer : la base en vidéo
+* **Entrant (IN)** : *refuser par défaut* → tu n’exposes rien involontairement.
+* **Sortant (OUT)** : *autoriser par défaut* → Internet fonctionne normalement.
 
-La vidéo suivante (5 minutes) explique pourquoi un pare-feu est essentiel (même derrière une box internet) et montre comment utiliser l'interface graphique **GUFW** pour simplifier ces réglages.
-
-* **Vidéo :** [Pare-feu sur Linux ! Est-ce utile, et comment le paramétrer ?](https://www.google.com/search?q=https://youtu.be/fwWDWSpjk_E) [[00:00](http://www.youtube.com/watch?v=fwWDWSpjk_E&t=0)]
-* **Concept clé :** Par défaut, on **autorise le trafic sortant** (pour naviguer sur le web) et on **refuse le trafic entrant** (pour bloquer les intrusions) [[01:42](http://www.youtube.com/watch?v=fwWDWSpjk_E&t=102)].
+C’est également la base décrite dans la doc Ubuntu (par défaut : deny incoming / allow outgoing). ([help.ubuntu.com][1])
 
 ---
 
-## 🛠️ Installation et Activation
+## 🎥 Avant de commencer : la base en vidéo
 
-Si UFW n'est pas encore installé ou actif sur votre système :
+* **Vidéo :** [Pare-feu sur Linux ! Est-ce utile, et comment le paramétrer ?](https://www.youtube.com/watch?v=fwWDWSpjk_E)
+* **Concept clé :** autoriser le sortant, refuser l’entrant (et n’ouvrir que ce que tu utilises).
+
+---
+
+## 📋 Table des matières
+
+1. [Installation](#installation)
+2. [Baseline “propre” en 60 secondes](#baseline-propre-en-60-secondes)
+3. [Règles “LAN seulement” (recommandé)](#regles-lan-seulement-recommande)
+4. [Règles par usage](#regles-par-usage)
+
+   * [CUPS (imprimantes)](#cups-imprimantes)
+   * [KDE Connect / GSConnect](#kde-connect--gsconnect)
+   * [Steam Local Network Game Transfers](#steam-local-network-game-transfers)
+   * [Web (HTTP/HTTPS)](#web-httphttps)
+   * [DNS (serveur)](#dns-serveur)
+   * [Partage de fichiers (Samba / FTP / NFS)](#partage-de-fichiers-samba--ftp--nfs)
+   * [Bases de données (MySQL/MariaDB)](#bases-de-donnees-mysqlmariadb)
+   * [Plex](#plex)
+   * [Syncthing](#syncthing)
+5. [Commandes utiles + dépannage](#commandes-utiles--depannage)
+6. [Cas particulier : Docker](#cas-particulier--docker)
+
+---
+
+## Installation
+
+### Debian / Ubuntu / Mint
 
 ```bash
-# Installation (Debian/Ubuntu/Mint)
+sudo apt update
 sudo apt install ufw gufw
+```
 
-# Activation (Lancement automatique au démarrage)
+*(Sur d’autres distros : paquet `ufw` via pacman/dnf/zypper ; GUFW peut ne pas exister partout.)*
+
+---
+
+## Baseline “propre” en 60 secondes
+
+> ⚠️ Si tu es connecté en **SSH** à une machine distante : **autorise SSH AVANT** `ufw enable`, sinon tu peux te couper l’accès. ([ramnode.com][2])
+
+```bash
+# 1) Politiques par défaut (baseline)
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+
+# 2) (Optionnel mais recommandé si serveur) : SSH anti-bruteforce
+sudo ufw limit 22/tcp
+
+# 3) Activation + démarrage auto
 sudo ufw enable
 
+# 4) Vérification
+sudo ufw status verbose
+```
+
+> 💡 Pour la plupart des PCs “usage familial”, **tu peux t’arrêter ici** : c’est déjà très correct. ([help.ubuntu.com][1])
+
+---
+
+## Règles “LAN seulement” (recommandé)
+
+Beaucoup de gens ouvrent “au monde entier” des services qui ne doivent être accessibles **que depuis le réseau local**.
+
+Le bon réflexe : **restreindre par sous-réseau** (ex. `192.168.1.0/24`) et/ou par interface (`wlan0`, `enp3s0`, etc.). UFW supporte les deux. ([help.ubuntu.com][1])
+
+### Trouver ton sous-réseau LAN
+
+```bash
+ip -br a
+ip r | grep -E 'default|proto'
+```
+
+Exemples typiques :
+
+* `192.168.0.0/24`
+* `192.168.1.0/24`
+* `10.0.0.0/24`
+
+---
+
+## Règles par usage
+
+### CUPS (imprimantes)
+
+**À ouvrir seulement si** :
+
+* ta machine **héberge** CUPS accessible sur le réseau, ou
+* tu as explicitement configuré CUPS pour écouter sur le LAN.
+
+✅ Recommandation : **LAN seulement**
+
+```bash
+# Remplace 192.168.1.0/24 par ton LAN
+sudo ufw allow from 192.168.1.0/24 to any port 631 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 631 proto udp
 ```
 
 ---
 
-## 📋 Table des Matières
+### KDE Connect / GSConnect
 
-Le principe est simple : **n'ouvrez que ce dont vous avez besoin.** Pour un usage domestique standard, aucune règle supplémentaire n'est souvent nécessaire.
+KDE Connect utilise une plage dynamique **1714–1764 en TCP+UDP**. ([userbase.kde.org][3])
 
-1. [Impression (CUPS)](https://www.google.com/search?q=%231-cups)
-2. [Synchronisation Mobile (KDE Connect)](https://www.google.com/search?q=%232-kde-connect)
-3. [Jeux Vidéo (Steam Local)](https://www.google.com/search?q=%233-steam)
-4. [Services Web (HTTP/HTTPS)](https://www.google.com/search?q=%234-web)
-5. [Résolution de noms (DNS)](https://www.google.com/search?q=%235-dns)
-6. [Transfert de fichiers (FTP/Samba/NFS)](https://www.google.com/search?q=%236-fichiers)
-7. [Bases de données (MySQL)](https://www.google.com/search?q=%237-mysql)
-8. [Multimédia (Plex/Syncthing)](https://www.google.com/search?q=%238-media)
+✅ Recommandation : **LAN seulement**
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 1714:1764 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 1714:1764 proto udp
+```
 
 ---
 
-## 1. Autoriser CUPS (Imprimantes réseau) <a name="1-cups"></a>
+### Steam Local Network Game Transfers
 
-Essentiel si votre imprimante est connectée en Wi-Fi ou Ethernet sur votre réseau local [[03:03](http://www.youtube.com/watch?v=fwWDWSpjk_E&t=183)].
+Steam indique :
 
-```bash
-sudo ufw allow 631/tcp
-sudo ufw allow 631/udp
+* **TCP 27040** (transfert)
+* **UDP 27031–27036** (découverte) ([help.steampowered.com][4])
 
-```
-
-## 2. Autoriser KDE Connect / GS Connect <a name="2-kde-connect"></a>
-
-Pour lier votre smartphone Android à votre bureau Linux (transfert de fichiers, notifications) [[02:40](http://www.youtube.com/watch?v=fwWDWSpjk_E&t=160)].
+✅ Recommandation : **LAN seulement**
 
 ```bash
-sudo ufw allow 1714:1764/tcp
-sudo ufw allow 1714:1764/udp
-
+sudo ufw allow from 192.168.1.0/24 to any port 27040 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 27031:27036 proto udp
 ```
 
-## 3. Autoriser Steam (Transfert local) <a name="3-steam"></a>
+---
 
-Utile pour transférer des jeux de votre PC vers un Steam Deck sans tout retélécharger via Internet.
+### Web (HTTP/HTTPS)
+
+À ouvrir **uniquement** si tu héberges un service web accessible depuis d’autres machines.
 
 ```bash
-sudo ufw allow 27040/tcp
-sudo ufw allow 27031:27036/udp
-
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
 ```
 
-## 4. Services Web (Serveurs) <a name="4-web"></a>
-
-À n'ouvrir que si vous hébergez vous-même un site web accessible par d'autres.
+💡 Variante “LAN seulement” si c’est un service interne :
 
 ```bash
-sudo ufw allow http   # Port 80
-sudo ufw allow https  # Port 443
-
+sudo ufw allow from 192.168.1.0/24 to any port 80 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 443 proto tcp
 ```
 
-## 5. Résolution de noms (DNS) <a name="5-dns"></a>
+---
 
-**Note :** Inutile pour un client standard (votre PC). À n'ouvrir que si vous configurez votre machine comme serveur DNS.
+### DNS (serveur)
+
+**Inutile** sur un PC client. À faire seulement si ta machine est **serveur DNS**.
 
 ```bash
 sudo ufw allow 53/tcp
 sudo ufw allow 53/udp
-
-```
-
-## 6. Partage de fichiers <a name="6-fichiers"></a>
-
-### Samba (Windows Share)
-
-```bash
-sudo ufw allow samba
-
-```
-
-### FTP (Transfert classique)
-
-```bash
-sudo ufw allow 20,21/tcp
-
-```
-
-### NFS (Linux vers Linux)
-
-```bash
-sudo ufw allow 2049/tcp
-
-```
-
-## 7. Bases de données (MySQL/MariaDB) <a name="7-mysql"></a>
-
-Attention : n'ouvrez ce port que si vous devez accéder à la base depuis une *autre* machine.
-
-```bash
-sudo ufw allow 3306/tcp
-
-```
-
-## 8. Multimédia et Synchronisation <a name="8-media"></a>
-
-### Plex Media Server
-
-```bash
-sudo ufw allow 32400/tcp
-
-```
-
-### Syncthing
-
-```bash
-sudo ufw allow 22000/tcp
-sudo ufw allow 21027/udp
-
 ```
 
 ---
 
-## 💡 Astuces de pro
+### Partage de fichiers (Samba / FTP / NFS)
 
-* **Vérifier vos règles :** `sudo ufw status numbered`
-* **Supprimer une règle :** Si vous voulez supprimer la règle n°3, faites `sudo ufw delete 3`.
-* **Mode "Public" (SNCF, McDo, etc.) :** Si vous vous connectez à un Wi-Fi public, il est conseillé de désactiver toutes les exceptions ou de passer sur un profil "Public" via l'interface graphique GUFW pour bloquer toute intrusion [[03:31](http://www.youtube.com/watch?v=fwWDWSpjk_E&t=211)].
+#### Samba (partage Windows)
+
+UFW a souvent un profil applicatif `samba` :
+
+```bash
+sudo ufw allow samba
+```
+
+✅ Recommandation : si possible, **limiter au LAN** (quand tu utilises des règles par port/proto plutôt que “profile”).
+
+#### FTP (attention)
+
+Ouvrir seulement `20/21` est **souvent insuffisant** (FTP passif = plage de ports) et FTP est peu recommandé sur un LAN moderne.
+
+👉 Préfère **SFTP (SSH)** :
+
+* SFTP = port SSH (22/tcp), déjà couvert si tu actives SSH.
+
+#### NFS
+
+NFS peut impliquer d’autres ports selon version/config. En **NFSv4**, on est souvent proche de “juste 2049”, mais ce n’est pas universel.
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 2049 proto tcp
+```
+
+---
+
+### Bases de données (MySQL/MariaDB)
+
+À n’ouvrir **que si** tu dois accéder à la DB depuis une autre machine.
+✅ Recommandation : **autoriser une IP précise** ou ton LAN.
+
+```bash
+# Exemple : autoriser uniquement une machine du LAN
+sudo ufw allow from 192.168.1.50 to any port 3306 proto tcp
+```
+
+---
+
+### Plex
+
+Plex Support indique :
+
+* **TCP 32400** requis
+* des ports “découverte LAN” supplémentaires (DLNA/Bonjour/GDM) **uniquement sur le réseau local**. ([Plex Support][5])
+
+✅ Minimal (souvent suffisant sur LAN) :
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 32400 proto tcp
+```
+
+Optionnel (découverte LAN / DLNA) — seulement si tu en as besoin :
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 1900 proto udp
+sudo ufw allow from 192.168.1.0/24 to any port 5353 proto udp
+sudo ufw allow from 192.168.1.0/24 to any port 8324 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 32410 proto udp
+sudo ufw allow from 192.168.1.0/24 to any port 32412 proto udp
+sudo ufw allow from 192.168.1.0/24 to any port 32413 proto udp
+sudo ufw allow from 192.168.1.0/24 to any port 32414 proto udp
+sudo ufw allow from 192.168.1.0/24 to any port 32469 proto tcp
+```
+
+> 🔐 Important : Plex déconseille très fortement d’ouvrir ces ports “additionnels” sur une machine exposée WAN. ([Plex Support][5])
+
+---
+
+### Syncthing
+
+La doc Syncthing indique :
+
+* **22000/TCP** et **22000/UDP**
+* **21027/UDP** pour la découverte locale ([docs.syncthing.net][6])
+
+✅ Recommandation : LAN seulement (sauf besoin spécifique)
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 22000 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 22000 proto udp
+sudo ufw allow from 192.168.1.0/24 to any port 21027 proto udp
+```
+
+---
+
+## Commandes utiles + dépannage
+
+### Voir l’état / les règles
+
+```bash
+sudo ufw status verbose
+sudo ufw status numbered
+sudo ufw show added
+```
+
+### Supprimer une règle
+
+```bash
+sudo ufw delete 3
+```
+
+### Logs
+
+```bash
+sudo ufw logging low
+# puis
+sudo tail -f /var/log/ufw.log
+```
+
+(Ubuntu-fr rappelle aussi où se trouve le log et le statut de journalisation.) ([doc.ubuntu-fr.org][7])
+
+### Tester “est-ce que ça écoute ?”
+
+Avant d’ouvrir un port “au cas où”, vérifie si un service écoute :
+
+```bash
+sudo ss -lntup
+sudo ss -lnup
+```
+
+---
+
+## Mode “Wi-Fi public” (SNCF / McDo / hôtel)
+
+Objectif : éviter d’avoir des exceptions LAN actives sur un réseau hostile.
+
+Deux approches simples :
+
+1. **Via GUFW** : créer des profils (Maison / Public) et basculer.
+2. **En CLI** : avoir une baseline stricte + n’activer les règles LAN que quand tu en as besoin.
+
+Astuce pratique : quand tu passes en “public”, supprime/désactive temporairement les règles “from 192.168.x.0/24” (ou limite à une interface Ethernet uniquement quand tu es à la maison).
+
+---
+
+## Cas particulier : Docker
+
+Si tu publies des ports Docker (`-p 8080:80`), Docker peut **court-circuiter** des règles UFW car il manipule les tables NAT/iptables avant les chaînes UFW. La doc Docker l’explique explicitement. ([Docker Documentation][8])
+
+➡️ Conclusion : sur une machine Docker, **ne présume pas** que “UFW bloque” tes ports publiés. Il faut gérer correctement la chaîne `DOCKER-USER`/politiques de filtrage (sinon tes conteneurs peuvent être exposés plus largement que prévu). ([Docker Documentation][8])
+
+---
+
+[1]: https://help.ubuntu.com/community/UFW?utm_source=chatgpt.com "UFW - Community Help Wiki"
+[2]: https://www.ramnode.com/support/documentation/cloud-vps/ufw-basics?utm_source=chatgpt.com "UFW Basics - Cloud VPS Security"
+[3]: https://userbase.kde.org/KDEConnect?utm_source=chatgpt.com "KDEConnect - KDE UserBase Wiki"
+[4]: https://help.steampowered.com/en/faqs/view/46BD-6BA8-B012-CE43?utm_source=chatgpt.com "Steam Local Network Game Transfers"
+[5]: https://support.plex.tv/articles/201543147-what-network-ports-do-i-need-to-allow-through-my-firewall/ "What network ports do I need to allow through my firewall? | Plex Support"
+[6]: https://docs.syncthing.net/users/firewall.html?utm_source=chatgpt.com "Firewall Setup"
+[7]: https://doc.ubuntu-fr.org/ufw?utm_source=chatgpt.com "ufw [Wiki ubuntu-fr]"
+[8]: https://docs.docker.com/engine/network/packet-filtering-firewalls/?utm_source=chatgpt.com "Packet filtering and firewalls"
